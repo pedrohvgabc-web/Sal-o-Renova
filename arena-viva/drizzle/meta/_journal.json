@@ -1,19 +1,61 @@
 {
   "version": "7",
-  "dialect": "postgresql",
+  "dialect": "mysql",
   "entries": [
     {
       "idx": 0,
-      "version": "7",
-      "when": 1792299559972,
-      "tag": "0000_loud_tarot",
+      "version": "5",
+      "when": 1789504886676,
+      "tag": "0000_furry_captain_universe",
       "breakpoints": true
     },
     {
       "idx": 1,
-      "version": "7",
-      "when": 1792597611394,
-      "tag": "0001_hard_tyger_tiger",
+      "version": "5",
+      "when": 1789505102558,
+      "tag": "0001_round_menace",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1789506784691,
+      "tag": "0002_pretty_tag",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1789653471510,
+      "tag": "0003_amusing_viper",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1789685001958,
+      "tag": "0004_lean_sir_ram",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1789832104961,
+      "tag": "0005_brown_kate_bishop",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1790196704622,
+      "tag": "0006_workable_alex_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1792269079733,
+      "tag": "0007_brainy_chronomancer",
       "breakpoints": true
     }
   ]

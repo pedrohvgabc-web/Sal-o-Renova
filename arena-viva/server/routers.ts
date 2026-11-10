@@ -8,7 +8,7 @@ import { PUSH_PUBLIC_KEY, sendPushToAll } from "./push";
 
 const serviceIds = ["corte", "cronograma-capilar", "hidratacao-escova", "coloracao", "moreno-iluminado", "loiro-iluminado", "argiloterapia-capilar", "loiro", "botox-capilar", "selagem-organica", "escova", "loiros", "moreno", "selagem", "argiloterapia", "cronograma"] as const;
 const serviceNames: Record<string, string> = { corte: "Corte", "cronograma-capilar": "Cronograma capilar", "hidratacao-escova": "Hidratação + escova", coloracao: "Coloração", "moreno-iluminado": "Moreno iluminado", "loiro-iluminado": "Loiro iluminado", "argiloterapia-capilar": "Argiloterapia", loiro: "Loiro", "botox-capilar": "Botox capilar", "selagem-organica": "Selagem orgânica", escova: "Escova", loiros: "Loiros", moreno: "Moreno iluminado", selagem: "Selagem", argiloterapia: "Argiloterapia", cronograma: "Cronograma capilar" };
-const amandaServices = ["corte", "cronograma-capilar", "hidratacao-escova", "coloracao", "moreno-iluminado", "loiro-iluminado", "argiloterapia-capilar", "loiro"] as const;
+const amandaServices = ["corte", "cronograma-capilar", "hidratacao-escova", "coloracao", "moreno-iluminado", "loiro-iluminado", "argiloterapia-capilar", "loiro", "botox-capilar", "selagem-organica"] as const;
 const biancaServices = ["hidratacao-escova", "botox-capilar", "selagem-organica", "escova"] as const;
 const managementCodes = ["2104", "0102"] as const;
 const managementCode = z.enum(managementCodes);
@@ -26,7 +26,7 @@ const reservationInput = z.object({
 const managementInput = z.object({
   accessCode: managementCode,
   customerName: z.string().trim().min(2).max(120),
-  whatsapp: z.string().trim().min(8).max(32),
+  whatsapp: z.string().trim().max(32).default(""),
   reservationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startTime: z.string().regex(/^([0-1]\d|2[0-3]):(00|30)$/),
   serviceId: z.enum(serviceIds),
