@@ -11,9 +11,10 @@ import BeforeAfterShowcase from "@/components/BeforeAfterShowcase";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Crown, Heart, Instagram, MapPin, Menu, MessageCircle, Scissors, Sparkles, Star, Bell, X } from "lucide-react";
+import { useLocation } from "wouter";
 
 const SERVICES = [
-  { id: "corte", category: "Cabelo", name: "Corte", duration: 60, price: 50, description: "Um corte pensado para acompanhar seu estilo.", image: "/assets/resultado-000_2c1f01e4.jpg" },
+  { id: "corte", category: "Cabelo", name: "Corte", duration: 60, price: 50, description: "Um corte pensado para acompanhar seu estilo.", image: "/assets/resultado-003_7c75b231.jpg" },
   { id: "cronograma-capilar", category: "Tratamentos", name: "Cronograma capilar", duration: 90, price: 387, description: "Hidratação, nutrição e reconstrução.", image: "/assets/cronograma-capilar-pdf.jpg" },
   { id: "hidratacao-escova", category: "Tratamentos", name: "Hidratação + escova", duration: 90, price: 75, originalPrice: 100, description: "Cuidado, maciez e finalização com condição promocional.", image: "/assets/servico-000_1544592d.jpg" },
   { id: "coloracao", category: "Coloração", name: "Coloração", duration: 150, price: 120, description: "Uma nova cor para valorizar sua beleza.", image: "/assets/servico-001_9546a145.jpg" },
@@ -49,13 +50,15 @@ const decodeVapidKey = (base64:string) => { const padding = "=".repeat((4 - base
 
 
 export default function Home() {
+  const [location, setLocation] = useLocation();
+  const isBookingPage = location.split("?")[0] === "/agendar";
   const [menuOpen, setMenuOpen] = useState(false);
   const [viewMonth, setViewMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => keyFor(new Date()));
+  const [dateConfirmed, setDateConfirmed] = useState(false);
   const [serviceId, setServiceId] = useState("corte");
-  const [bookingStep, setBookingStep] = useState<1 | 2 | 3>(1);
-  const [serviceNotice, setServiceNotice] = useState<(typeof SERVICES)[number] | null>(null);
-  const [summaryClosing, setSummaryClosing] = useState(false);
+  const [bookingStep, setBookingStep] = useState<1 | 2 | 3 | 4>(1);
+  const [stepPhase, setStepPhase] = useState<"ready" | "leaving" | "entering">("ready");
   const [professionalId, setProfessionalId] = useState<"amanda" | "bianca">("amanda");
   const [selectedHours, setSelectedHours] = useState<string[]>([]);
   const [customerName, setCustomerName] = useState("");
@@ -83,25 +86,26 @@ export default function Home() {
   const { data: reservations = [], isFetching: loadingAvailability, refetch: refetchAvailability } = trpc.reservations.byDate.useQuery({ date: selectedDate, professionalId });
   const { data: blockedSlots = [], refetch: refetchBlocked } = trpc.availability.blockedByDate.useQuery({ date: selectedDate, professionalId });
   const { data: releasedSlots = [] } = trpc.availability.releasedByDate.useQuery({ date: selectedDate, professionalId });
-  const createReservation = trpc.reservations.create.useMutation({ onSuccess: result => { setSummaryClosing(true); window.setTimeout(() => { setConfirmed({ code: result.bookingCode }); setServiceNotice(null); setSummaryClosing(false); setSelectedHours([]); setCustomerName(""); setWhatsapp(""); }, 320); void refetchAvailability(); toast.success("Agendamento recebido com sucesso!"); }, onError: error => toast.error(error.message) });
+  const createReservation = trpc.reservations.create.useMutation({ onSuccess: result => { setConfirmed({ code: result.bookingCode }); setSelectedHours([]); setCustomerName(""); setWhatsapp(""); setBookingStep(1); setDateConfirmed(false); void refetchAvailability(); toast.success("Agendamento recebido com sucesso!"); }, onError: error => toast.error(error.message) });
   const { data: mine = [], refetch: refetchMine, isFetching: loadingMine } = trpc.reservations.mine.useQuery({ whatsapp: lookupWhatsApp }, { enabled: false });
   const cancelReservation = trpc.reservations.cancel.useMutation({ onSuccess: () => { toast.success("Agendamento cancelado."); void refetchMine(); void refetchAvailability(); }, onError: error => toast.error(error.message) });
   const createFeedback = trpc.feedbacks.create.useMutation({ onSuccess: () => { toast.success("Obrigada por compartilhar seu feedback com o Renova!"); setFeedbackName(""); setFeedbackRating(5); setFeedbackMessage(""); }, onError: error => toast.error(error.message) });
   const calendarDays = useMemo(() => eachDayOfInterval({ start: startOfWeek(startOfMonth(viewMonth), { weekStartsOn: 1 }), end: endOfWeek(endOfMonth(viewMonth), { weekStartsOn: 1 }) }), [viewMonth]);
+  const todayKey = keyFor(new Date());
+  const isCalendarDateSelectable = (day: Date) => { const dayKey = keyFor(day); return isSameMonth(day, viewMonth) && dayKey >= todayKey && baseHoursForDate(dayKey, professionalId).length > 0; };
   const occupied = useMemo(() => { const counts = new Map<string, number>(); reservations.forEach(reservation => { if (reservation.status === "cancelled") return; try { (JSON.parse(reservation.reservedHours) as string[]).forEach(hour => counts.set(hour, (counts.get(hour) ?? 0) + 1)); } catch { counts.set(reservation.startTime, (counts.get(reservation.startTime) ?? 0) + 1); } }); return counts; }, [reservations]);
   const isHourAvailable = (label: string) => (occupied.get(label) ?? 0) < 2 && !blockedSlots.some(slot => slot.startTime === label);
   const morningDiscount = selectedHours.some(hour => Number(hour.slice(0, 2)) < 11) ? service.price * selectedHours.length * .15 : 0;
   const total = service.price * selectedHours.length - morningDiscount;
-  const selectedDateLabel = new Date(`${selectedDate}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
+  const selectedDateLabel = dateConfirmed ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }) : "Escolha uma data no calendário";
   const availableHours = useMemo(() => Array.from(new Set([...baseHoursForDate(selectedDate, professionalId), ...releasedSlots.map(slot => slot.startTime)])).sort(), [selectedDate, professionalId, releasedSlots]);
-  useEffect(() => { const timer = window.setTimeout(() => setShowSplash(false), 1800); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => { if (isBookingPage) { setShowSplash(false); return; } const timer = window.setTimeout(() => setShowSplash(false), 1800); return () => window.clearTimeout(timer); }, [isBookingPage]);
   useLayoutEffect(() => { const viewport = bookingViewportRef.current; const pane = activeBookingPaneRef.current; if (!viewport || !pane) return; const updateHeight = () => setBookingHeight(pane.scrollHeight); updateHeight(); const observer = new ResizeObserver(updateHeight); observer.observe(pane); return () => observer.disconnect(); }, [bookingStep, serviceId, selectedHours.length, selectedDate, professionalId]);
   useEffect(() => { const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add("is-visible")), { threshold: .12 }); document.querySelectorAll(".reveal").forEach(element => observer.observe(element)); return () => observer.disconnect(); }, []);
-  const scrollTo = (id: string) => { document.getElementById(id)?.scrollIntoView({ behavior: "smooth" }); setMenuOpen(false); };
+  const scrollTo = (id: string) => { setMenuOpen(false); if (id === "booking" || id === "services") { setLocation("/agendar"); window.scrollTo({ top: 0, behavior: "smooth" }); return; } if (isBookingPage && id === "top") { setLocation("/"); window.scrollTo({ top: 0 }); return; } document.getElementById(id)?.scrollIntoView({ behavior: "smooth" }); };
+  const navigateBookingStep = (next: 1 | 2 | 3 | 4) => { if (next === bookingStep || stepPhase === "leaving") return; setStepPhase("leaving"); window.setTimeout(() => { setBookingStep(next); setStepPhase("entering"); window.setTimeout(() => setStepPhase("ready"), 240); }, 120); };
   const enterManagement = async (event: React.FormEvent) => { event.preventDefault(); setManagementError(""); try { await authenticateManagement.mutateAsync({ accessCode: managementPassword }); sessionStorage.setItem("renova-management-code", managementPassword); window.location.href = "/gestao"; } catch { setManagementError("Não foi possível validar o acesso. Confira a senha ou fale com a gestão."); } };
-  const selectService = (id: string) => { const next = serviceFor(id); setServiceId(id); setSelectedHours([]); setServiceNotice(next); };
-  const selectProfessional = (id: "amanda" | "bianca") => { const nextServices = id === "amanda" ? AMANDA_SERVICE_IDS : BIANCA_SERVICE_IDS; const nextServiceId = nextServices.some(item => item === serviceId) ? serviceId : nextServices[0]; setProfessionalId(id); setServiceId(nextServiceId); setSelectedHours([]); setServiceNotice(serviceFor(nextServiceId)); };
-  const changeService = (id: string) => { selectService(id); scrollTo("booking"); };
+  const selectProfessional = (id: "amanda" | "bianca") => { const nextServices = id === "amanda" ? AMANDA_SERVICE_IDS : BIANCA_SERVICE_IDS; const nextServiceId = nextServices.some(item => item === serviceId) ? serviceId : nextServices[0]; setProfessionalId(id); setServiceId(nextServiceId); setSelectedHours([]); setDateConfirmed(false); };
   const enablePush = async () => {
     if (!("Notification" in window) || !("serviceWorker" in navigator) || !pushKey?.publicKey) { toast.error("Este navegador não oferece notificações push."); return; }
     setPushStatus("loading");
@@ -118,10 +122,60 @@ export default function Home() {
     } catch (error) { setPushStatus("idle"); toast.error(error instanceof Error ? error.message : "Não foi possível ativar as notificações."); }
   };
 
-  const handleReserve = (event: React.FormEvent) => { event.preventDefault(); if (!selectedHours.length) return toast.error("Escolha pelo menos um horário."); if (customerName.trim().length < 2 || whatsapp.trim().length < 8) return toast.error("Preencha seu nome e WhatsApp."); createReservation.mutate({ customerName, whatsapp, reservationDate: selectedDate, startTimes: selectedHours, serviceId: serviceId as "corte" | "cronograma-capilar" | "hidratacao-escova" | "coloracao" | "moreno-iluminado" | "loiro-iluminado" | "argiloterapia-capilar" | "loiro" | "botox-capilar" | "selagem-organica" | "escova", professionalId, extras: [], amountCents: Math.round(total * 100) }); };
+  const handleReserve = (event: React.FormEvent) => { event.preventDefault(); if (!dateConfirmed) return toast.error("Escolha uma data no calendário."); if (!selectedHours.length) return toast.error("Escolha pelo menos um horário."); if (customerName.trim().length < 2 || whatsapp.trim().length < 8) return toast.error("Preencha seu nome e WhatsApp."); createReservation.mutate({ customerName, whatsapp, reservationDate: selectedDate, startTimes: selectedHours, serviceId: serviceId as "corte" | "cronograma-capilar" | "hidratacao-escova" | "coloracao" | "moreno-iluminado" | "loiro-iluminado" | "argiloterapia-capilar" | "loiro" | "botox-capilar" | "selagem-organica" | "escova", professionalId, extras: [], amountCents: Math.round(total * 100) }); };
   const handleFeedbackSubmit = (event: React.FormEvent) => { event.preventDefault(); if (feedbackName.trim().length < 2 || feedbackMessage.trim().length < 10) return toast.error("Preencha seu nome e conte um pouco sobre sua experiência."); createFeedback.mutate({ customerName: feedbackName.trim(), rating: feedbackRating, message: feedbackMessage.trim() }); };
+  const bookingPageSection = (
+    <section id="booking" className={`section booking-section booking-route-section py-16 text-white ${isBookingPage ? "" : "booking-page-hidden"}`}>
+      <div className="container booking-page-container">
+        <div className="booking-page-intro">
+          <p className="eyebrow">Agendamento online · Renova</p>
+          <h1>Seu momento de cuidado<br /><span>começa com você.</span></h1>
+          <p>Escolha o serviço, o dia e um horário. É simples e preparado para usar no celular.</p>
+        </div>
+        <div className="booking-flow-shell">
+          <div className="booking-flow-progress" aria-label="Etapas do agendamento">
+            <button type="button" className={bookingStep === 1 ? "active" : bookingStep > 1 ? "done" : ""} onClick={() => navigateBookingStep(1)}><span>01</span><strong>Serviço</strong></button><i />
+            <button type="button" className={bookingStep === 2 ? "active" : bookingStep > 2 ? "done" : ""} disabled={bookingStep < 2 || stepPhase === "leaving"} onClick={() => navigateBookingStep(2)}><span>02</span><strong>Dia</strong></button><i />
+            <button type="button" className={bookingStep === 3 ? "active" : bookingStep > 3 ? "done" : ""} disabled={bookingStep < 3 || stepPhase === "leaving"} onClick={() => navigateBookingStep(3)}><span>03</span><strong>Horário</strong></button><i />
+            <button type="button" className={bookingStep === 4 ? "active" : ""} disabled={bookingStep < 4 || stepPhase === "leaving"} onClick={() => navigateBookingStep(4)}><span>04</span><strong>Seus dados</strong></button>
+          </div>
+          <div className="booking-flow-viewport" ref={bookingViewportRef} style={bookingHeight ? { height: `${bookingHeight}px` } : undefined}>
+            <div className="booking-flow-track">
+              <section ref={bookingStep === 1 ? activeBookingPaneRef : undefined} aria-hidden={bookingStep !== 1} className={`booking-flow-pane booking-panel ${bookingStep === 1 ? `active booking-step-${stepPhase}` : ""}`}>
+                <div className="step-title"><span>01</span><div><b>Escolha seu serviço</b><small>Primeiro, selecione a profissional e o cuidado</small></div></div>
+                <div className="professional-list booking-professional-choice">{PROFESSIONALS.map(item => <button type="button" key={item.id} className={`single-professional ${professionalId === item.id ? "selected" : ""}`} onClick={() => selectProfessional(item.id)}><span className="professional-avatar">{item.id === "amanda" ? "AV" : "BI"}</span><span><b>{item.name}</b><small>{item.role}</small></span>{professionalId === item.id && <Check />}</button>)}</div>
+                <div className="booking-service-grid">{availableServices.map(item => <button type="button" key={item.id} aria-pressed={serviceId === item.id} className={`booking-service-card ${serviceId === item.id ? "selected" : ""}`} onClick={() => setServiceId(item.id)}><img src={item.image} alt="" loading="lazy" /><span className="booking-service-copy"><strong>{item.name}</strong><small>{item.duration} min · {priceLabel(item)}</small></span>{serviceId === item.id && <Check aria-hidden="true" />}</button>)}</div>
+                <div className="booking-schedule-note"><Clock3 /><span>{professionalId === "amanda" ? "Amanda atende de segunda a sexta às 14h e tem horários especiais aos sábados." : "Bianca atende de segunda a sexta às 8h30 e 14h, além dos horários de sábado."}</span></div>
+                <div className="booking-pane-actions"><span className="booking-action-hint">Próximo: escolher o dia</span><Button type="button" className="gold-button" onClick={() => navigateBookingStep(2)}>Escolher dia <ChevronRight /></Button></div>
+              </section>
+              <section ref={bookingStep === 2 ? activeBookingPaneRef : undefined} aria-hidden={bookingStep !== 2} className={`booking-flow-pane booking-panel ${bookingStep === 2 ? `active booking-step-${stepPhase}` : ""}`}>
+                <div className="step-title"><span>02</span><div><b>Escolha o dia</b><small>Toque em uma data disponível no calendário mensal</small></div></div>
+                <div className="calendar-head booking-month-head"><h3>{format(viewMonth, "MMMM yyyy", { locale: ptBR })}</h3><div><button type="button" className="calendar-arrow" aria-label="Mês anterior" disabled={format(viewMonth, "yyyy-MM") <= format(new Date(), "yyyy-MM")} onClick={() => setViewMonth(subMonths(viewMonth, 1))}><ChevronLeft /></button><button type="button" className="calendar-arrow" aria-label="Próximo mês" onClick={() => setViewMonth(addMonths(viewMonth, 1))}><ChevronRight /></button></div></div>
+                <div className="weekdays" aria-hidden="true">{["seg", "ter", "qua", "qui", "sex", "sáb", "dom"].map(day => <span key={day}>{day}</span>)}</div>
+                <div className="calendar-grid booking-month-grid">{calendarDays.map(day => { const dayKey = keyFor(day); const selectable = isCalendarDateSelectable(day); return <button type="button" key={dayKey} disabled={!selectable} aria-pressed={dateConfirmed && dayKey === selectedDate} aria-label={format(day, "EEEE, d 'de' MMMM", { locale: ptBR })} onClick={() => { setSelectedDate(dayKey); setDateConfirmed(true); setSelectedHours([]); navigateBookingStep(3); }} className={`${!isSameMonth(day, viewMonth) ? "muted" : ""} ${!selectable ? "unavailable" : ""} ${dateConfirmed && dayKey === selectedDate ? "selected" : ""} ${isSameDay(day, new Date()) ? "today" : ""}`}>{format(day, "d")}</button>; })}</div>
+                <div className="booking-date-selection"><CalendarDays /><span>{dateConfirmed ? <>Data escolhida: <strong>{selectedDateLabel}</strong></> : "Datas anteriores e dias sem atendimento ficam indisponíveis."}</span></div>
+                <div className="booking-pane-actions"><button type="button" className="booking-back-button" onClick={() => navigateBookingStep(1)}>Voltar</button><Button type="button" className="gold-button" disabled={!dateConfirmed || stepPhase === "leaving"} onClick={() => navigateBookingStep(3)}>Ver horários <ChevronRight /></Button></div>
+              </section>
+              <section ref={bookingStep === 3 ? activeBookingPaneRef : undefined} aria-hidden={bookingStep !== 3} className={`booking-flow-pane booking-panel ${bookingStep === 3 ? `active booking-step-${stepPhase}` : ""}`}>
+                <div className="step-title"><span>03</span><div><b>Escolha o horário</b><small>{selectedDateLabel} · até 2 clientes por horário</small></div></div>
+                {loadingAvailability ? <div className="booking-loading-state"><span className="booking-spinner" /> Consultando os horários disponíveis…</div> : availableHours.length === 0 ? <div className="booking-no-times">Não há horários disponíveis para esta data. Volte ao calendário e escolha outro dia.</div> : <div className="time-grid booking-time-grid">{availableHours.map(label => { const available = isHourAvailable(label); return <button type="button" key={label} aria-pressed={selectedHours.includes(label)} disabled={!available} onClick={() => setSelectedHours(current => current.includes(label) ? current.filter(item => item !== label) : [...current, label].sort())} className={`${selectedHours.includes(label) ? "active" : ""} ${!available ? "busy" : ""}`}>{label}{!available && <small>lotado</small>}{available && (occupied.get(label) ?? 0) === 1 && <small>1 vaga</small>}</button>; })}</div>}
+                <div className="booking-selected-hours">{selectedHours.length ? `${selectedHours.length} horário${selectedHours.length === 1 ? "" : "s"} selecionado${selectedHours.length === 1 ? "" : "s"}: ${selectedHours.join(" · ")}` : "Você pode escolher mais de um horário."}</div>
+                <div className="booking-pane-actions"><button type="button" className="booking-back-button" onClick={() => navigateBookingStep(2)}>Voltar</button><Button type="button" className="gold-button" disabled={!selectedHours.length || stepPhase === "leaving"} onClick={() => navigateBookingStep(4)}>Continuar <ChevronRight /></Button></div>
+              </section>
+              <section ref={bookingStep === 4 ? activeBookingPaneRef : undefined} aria-hidden={bookingStep !== 4} className={`booking-flow-pane booking-panel ${bookingStep === 4 ? `active booking-step-${stepPhase}` : ""}`}>
+                <div className="step-title"><span>04</span><div><b>Confirme seus dados</b><small>Confira o resumo e informe como podemos falar com você</small></div></div>
+                <div className="booking-confirm-service"><img src={service.image} alt="" /><div><small>Serviço selecionado</small><strong>{service.name}</strong><span>{service.duration} min · {priceLabel(service)}</span></div><Scissors /></div>
+                <form className="booking-final-form" onSubmit={handleReserve}><div className="booking-final-summary"><span><small>Profissional</small><strong>{professionalId === "amanda" ? "Amanda Vieira" : "Bianca"}</strong></span><span><small>Data e horário</small><strong>{selectedDateLabel} · {selectedHours.join(" · ")}</strong></span><span><small>Valor estimado</small><strong>{priceLabel(service)}</strong></span></div><Input required maxLength={120} autoComplete="name" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Seu nome" /><Input required inputMode="tel" type="tel" autoComplete="tel" value={whatsapp} onChange={e => setWhatsapp(e.target.value)} placeholder="Número de WhatsApp com DDD" /><div className="booking-pane-actions"><button type="button" className="booking-back-button" onClick={() => navigateBookingStep(3)}>Voltar</button><Button type="submit" className="gold-button" disabled={createReservation.isPending}>{createReservation.isPending ? "Enviando..." : "Finalizar agendamento"}</Button></div></form>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
   const logoUrl = import.meta.env.VITE_APP_LOGO || "/assets/renova-favicon-source_54f0a92b.png";
-  return <><div className={`splash-screen ${showSplash ? "" : "splash-screen-hidden"}`} aria-hidden={!showSplash}><img src={logoUrl} alt="Renova Salão de Beleza" /></div><div className="renova-page"><header className="renova-header"><div className="container nav-inner">{menuOpen && <button className="mobile-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Fechar menu" />}<button onClick={() => scrollTo("top")} className="logo-button" aria-label="Ir para o início"><img src="/assets/renova-logo_fb46241f.png" alt="Renova Salão de Beleza" /></button><button type="button" className="feedback-header-link" onClick={() => scrollTo("feedback")}>Nos dê um feedback</button><nav className={menuOpen ? "mobile-nav open" : "mobile-nav"}><button onClick={() => scrollTo("about")}>O Renova</button><button onClick={() => scrollTo("services")}>Serviços</button><button onClick={() => scrollTo("portfolio")}>Portfólio</button><button onClick={() => scrollTo("booking")}>Agendar</button><button onClick={() => setShowLookup(true)}>Meus agendamentos</button><button onClick={() => { setShowManagementGate(true); setMenuOpen(false); }}>Gestão</button><button className="push-menu-button" onClick={enablePush} disabled={pushStatus === "loading" || pushStatus === "enabled"}><Bell /> {pushStatus === "loading" ? "Ativando..." : pushStatus === "enabled" ? "Novidades ativadas" : "Quer receber as novidades da Renova?"}</button></nav><Button onClick={() => setShowLookup(true)} className="gold-button hidden sm:flex">Meus agendamentos</Button><Button onClick={() => scrollTo("booking")} className="gold-button hidden lg:flex">Agendar horário <ChevronRight className="ml-1 h-4 w-4" /></Button><button className="mobile-lookup-button md:hidden" onClick={() => setShowLookup(true)} aria-label="Consultar meus agendamentos">Meus horários</button><button className="menu-toggle md:hidden" onClick={() => setMenuOpen(value => !value)} aria-label={menuOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={menuOpen}>{menuOpen ? <X /> : <Menu />}</button></div></header>
+  return <><div className={`splash-screen ${showSplash ? "" : "splash-screen-hidden"}`} aria-hidden={!showSplash}><img src={logoUrl} alt="Renova Salão de Beleza" /></div><div className={`renova-page ${isBookingPage ? "booking-route" : ""}`}><header className="renova-header"><div className="container nav-inner">{isBookingPage ? (<><button onClick={() => setLocation("/")} className="booking-back-link"><ChevronLeft /> <span>Página inicial</span></button><strong className="booking-header-title">Agendamento</strong><button type="button" className="booking-header-lookup" onClick={() => setShowLookup(true)}>Meus horários</button></>) : (<>{menuOpen && <button className="mobile-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Fechar menu" />}<button onClick={() => scrollTo("top")} className="logo-button" aria-label="Ir para o início"><img src="/assets/renova-logo_fb46241f.png" alt="Renova Salão de Beleza" /></button><button type="button" className="feedback-header-link" onClick={() => scrollTo("feedback")}>Nos dê um feedback</button><nav className={menuOpen ? "mobile-nav open" : "mobile-nav"}><button onClick={() => scrollTo("about")}>O Renova</button><button onClick={() => scrollTo("services")}>Serviços</button><button onClick={() => scrollTo("portfolio")}>Portfólio</button><button onClick={() => scrollTo("booking")}>Agendar</button><button onClick={() => setShowLookup(true)}>Meus agendamentos</button><button onClick={() => { setShowManagementGate(true); setMenuOpen(false); }}>Gestão</button><button className="push-menu-button" onClick={enablePush} disabled={pushStatus === "loading" || pushStatus === "enabled"}><Bell /> {pushStatus === "loading" ? "Ativando..." : pushStatus === "enabled" ? "Novidades ativadas" : "Quer receber as novidades da Renova?"}</button></nav><Button onClick={() => setShowLookup(true)} className="gold-button hidden sm:flex">Meus agendamentos</Button><Button onClick={() => scrollTo("booking")} className="gold-button hidden lg:flex">Agendar horário <ChevronRight className="ml-1 h-4 w-4" /></Button><button className="mobile-lookup-button md:hidden" onClick={() => setShowLookup(true)} aria-label="Consultar meus agendamentos">Meus horários</button><button className="menu-toggle md:hidden" onClick={() => setMenuOpen(value => !value)} aria-label={menuOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={menuOpen}>{menuOpen ? <X /> : <Menu />}</button></>)}</div></header>
     <main id="top">
       <section className="renova-hero relative min-h-[90vh] flex items-center overflow-hidden">
         <div className="hero-photo-layer absolute inset-0 z-0">
@@ -171,22 +225,7 @@ export default function Home() {
 
         <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-[#20191b] to-transparent z-10" />
       </section>
-    <section id="booking" className="section booking-section py-32 bg-[#251f21] text-white">
-      <div className="container">
-        <div className="section-heading reveal mb-16 flex flex-col md:flex-row justify-between items-start md:items-end gap-6">
-          <div><p className="eyebrow text-[var(--rose-400)]">Agenda inteligente</p><h2 className="serif-title text-white text-5xl md:text-6xl">Seu horário,<br /><span className="text-[var(--rose-300)] italic">do seu jeito.</span></h2></div>
-          <p className="text-zinc-400 max-w-sm text-base leading-relaxed">Escolha a profissional primeiro. Depois veja somente os horários e serviços disponíveis para ela.</p>
-        </div>
-        <div className="booking-flow-shell">
-          <div className="booking-flow-progress" aria-label="Etapas do agendamento"><button type="button" className={bookingStep === 1 ? "active" : "done"} onClick={() => setBookingStep(1)}><span>01</span><strong>Sua profissional</strong></button><i /><button type="button" className={bookingStep === 2 ? "active" : bookingStep > 2 ? "done" : ""} disabled={bookingStep < 2} onClick={() => setBookingStep(2)}><span>02</span><strong>Agenda e horário</strong></button><i /><button type="button" className={bookingStep === 3 ? "active" : ""} disabled={bookingStep < 3} onClick={() => setBookingStep(3)}><span>03</span><strong>Serviços</strong></button></div>
-          <div className="booking-flow-viewport" ref={bookingViewportRef} style={bookingHeight ? { height: `${bookingHeight}px` } : undefined}><div className={`booking-flow-track booking-flow-step-${bookingStep}`}>
-            <section ref={bookingStep === 1 ? activeBookingPaneRef : undefined} className="booking-flow-pane booking-panel reveal"><div className="step-title"><span>01</span><div><b>Sua profissional</b><small>Escolha quem cuidará do seu momento</small></div></div><div className="professional-list booking-professional-choice">{PROFESSIONALS.map(item => <button type="button" key={item.id} className={`single-professional ${professionalId === item.id ? "selected" : ""}`} onClick={() => selectProfessional(item.id)}><span className="professional-avatar">{item.id === "amanda" ? "AV" : "BI"}</span><span><b>{item.name}</b><small>{item.role}</small></span>{professionalId === item.id && <Check />}</button>)}</div><div className="booking-schedule-note"><Clock3 /><span>{professionalId === "amanda" ? "Amanda atende de segunda a sexta às 14h e tem horários especiais aos sábados." : "Bianca atende de segunda a sexta às 8h30 e 14h, além dos horários de sábado."}</span></div><Button type="button" className="gold-button booking-next-button" onClick={() => setBookingStep(2)}>Avançar <ChevronRight /></Button></section>
-            <section ref={bookingStep === 2 ? activeBookingPaneRef : undefined} className="booking-flow-pane booking-panel"><div className="calendar-head"><div><div className="step-title"><span>02</span><div><b>Agenda e horário</b><small>Disponibilidade individual de {professionalId === "amanda" ? "Amanda" : "Bianca"}</small></div></div><h3>{format(viewMonth, "MMMM yyyy", { locale: ptBR })}</h3></div><div><button className="calendar-arrow" aria-label="Mês anterior" onClick={() => setViewMonth(subMonths(viewMonth, 1))}><ChevronLeft /></button><button className="calendar-arrow" aria-label="Próximo mês" onClick={() => setViewMonth(addMonths(viewMonth, 1))}><ChevronRight /></button></div></div><div className="weekdays">{["seg", "ter", "qua", "qui", "sex", "sáb", "dom"].map(day => <span key={day}>{day}</span>)}</div><div className="calendar-grid">{calendarDays.map(day => { const dayKey = keyFor(day); return <button key={dayKey} aria-pressed={dayKey === selectedDate} aria-label={format(day, "d 'de' MMMM", { locale: ptBR })} onClick={() => { setSelectedDate(dayKey); setSelectedHours([]); }} className={`${!isSameMonth(day, viewMonth) ? "muted" : ""} ${dayKey === selectedDate ? "selected" : ""} ${isSameDay(day, new Date()) ? "today" : ""}`}>{format(day, "d")}</button>; })}</div><div className="time-heading"><div className="step-title"><span>⌁</span><div><b>Horários disponíveis</b><small>{loadingAvailability ? "Atualizando disponibilidade..." : `${selectedDateLabel} · até 2 clientes por horário`}</small></div></div><span className="chosen-count">{selectedHours.length} selecionado{selectedHours.length === 1 ? "" : "s"}</span></div><div className="time-grid">{availableHours.map(label => { const available = isHourAvailable(label); return <button key={label} aria-pressed={selectedHours.includes(label)} disabled={!available} onClick={() => setSelectedHours(current => current.includes(label) ? current.filter(item => item !== label) : [...current, label].sort())} className={`${selectedHours.includes(label) ? "active" : ""} ${!available ? "busy" : ""}`}>{label}{!available && <small>lotado</small>}{available && (occupied.get(label) ?? 0) === 1 && <small>1 vaga</small>}</button>; })}</div><div className="booking-pane-actions"><button type="button" className="booking-back-button" onClick={() => setBookingStep(1)}>Voltar</button><Button type="button" className="gold-button" disabled={!selectedHours.length} onClick={() => setBookingStep(3)}>Avançar <ChevronRight /></Button></div></section>
-            <section ref={bookingStep === 3 ? activeBookingPaneRef : undefined} className="booking-flow-pane booking-panel"><div className="step-title"><span>03</span><div><b>Serviços</b><small>Escolha o cuidado para {professionalId === "amanda" ? "Amanda" : "Bianca"}</small></div></div><div className="selected-service"><img src={service.image} alt={service.name} /><div><span>{service.category}</span><strong>{service.name}</strong><small>{service.duration} min · {priceLabel(service)}</small></div><Scissors /></div><div className="service-mini-list">{availableServices.map(item => <button type="button" key={item.id} className={serviceId === item.id ? "active" : ""} onClick={() => selectService(item.id)}><img src={item.image} alt="" /><span>{item.name}</span></button>)}</div><form className="booking-final-form" onSubmit={handleReserve}><div className="booking-final-summary"><span><small>Profissional</small><strong>{professionalId === "amanda" ? "Amanda Vieira" : "Bianca"}</strong></span><span><small>Data e horário</small><strong>{selectedDateLabel} · {selectedHours.join(" · ")}</strong></span><span><small>Valor</small><strong>{priceLabel(service)}</strong></span></div><Input required value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Seu nome" /><Input required value={whatsapp} onChange={e => setWhatsapp(e.target.value)} placeholder="Número de WhatsApp" /><div className="booking-pane-actions"><button type="button" className="booking-back-button" onClick={() => setBookingStep(2)}>Voltar</button><Button type="submit" className="gold-button" disabled={createReservation.isPending}>{createReservation.isPending ? "Enviando..." : "Finalizar atendimento"}</Button></div></form></section>
-          </div></div>
-        </div>
-      </div>
-    </section>
+    {bookingPageSection}
     <BeforeAfterShowcase />
     <section className="renova-scroll-story"><ScrollExpand src="/assets/renova-cabelo-aprimorada_9afddfdf.png" alt="Resultado de cabelo realizado no salão Renova" title="Seu cuidado, seu ritual." scrollHint="Continue rolando" startWidth={70} startHeight={68} mediaZoom={1.16} scrollDistance={0.34} holdDistance={0.12}><h2>Beleza que <em>renova.</em></h2><p>Um momento pensado para desacelerar, cuidar de você e sair ainda mais confiante.</p><a href="#services">Conhecer serviços</a></ScrollExpand></section>
     <section id="about" className="section bg-[var(--paper)] py-32 text-zinc-900">
@@ -231,58 +270,6 @@ export default function Home() {
               <p className="text-[10px] text-rose-700 font-bold uppercase tracking-wider mt-3">— Amanda Vieira</p>
             </div>
           </div>
-        </div>
-      </div>
-    </section>
-    <section id="services" className="section bg-[#20191b] py-32 text-white">
-      <div className="container">
-        <div className="section-heading reveal flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-20">
-          <div>
-            <p className="eyebrow text-[var(--rose-400)]">Menu Exclusivo</p>
-            <h2 className="serif-title text-white text-5xl md:text-6xl">
-              Rituais pensados para<br />
-              <span className="text-[var(--rose-300)] italic">o seu momento.</span>
-            </h2>
-          </div>
-          <p className="text-zinc-400 max-w-md text-base leading-relaxed">
-            Valores iniciais e estimativa de tempo para você planejar seu dia com tranquilidade.
-          </p>
-        </div>
-
-        <div className="service-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {SERVICES.map((item, index) => (
-            <button
-              key={item.id}
-              onClick={() => changeService(item.id)}
-              className={`service-card group text-left bg-[#2a2124] border border-white/5 hover:border-[var(--rose-300)]/40 rounded-[28px] overflow-hidden transition-all duration-500 hover:-translate-y-2`}
-            >
-              <div className="service-image-wrap aspect-[4/3] overflow-hidden relative">
-                <img
-                  src={item.image}
-                  alt={item.name}
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                />
-                <div className="absolute top-4 right-4 bg-black/40 backdrop-blur-md px-3 py-1 rounded-full text-[10px] font-bold tracking-widest text-white uppercase">
-                  {item.category}
-                </div>
-              </div>
-
-              <div className="p-8">
-                <h3 className="font-serif text-2xl font-medium text-white mb-3 group-hover:text-[var(--rose-300)] transition-colors">
-                  {item.name}
-                </h3>
-                <p className="text-zinc-400 text-sm leading-relaxed mb-6 line-clamp-2">
-                  {item.description}
-                </p>
-                <div className="flex items-center justify-between pt-4 border-t border-white/5">
-                  <span className="text-[var(--rose-300)] font-bold text-lg">{priceLabel(item)}</span>
-                  <span className="text-zinc-500 text-xs flex items-center gap-1.5">
-                    <Clock3 className="w-3.5 h-3.5" /> {item.duration} min
-                  </span>
-                </div>
-              </div>
-            </button>
-          ))}
         </div>
       </div>
     </section>
