@@ -6,6 +6,8 @@ export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
   user: User | null;
+  managementMasterCode?: string;
+  managementBiancaCode?: string;
 };
 
 export async function createContext(
@@ -24,5 +26,7 @@ export async function createContext(
     req: opts.req,
     res: opts.res,
     user,
+    managementMasterCode: process.env.MANAGEMENT_MASTER_CODE,
+    managementBiancaCode: process.env.MANAGEMENT_BIANCA_CODE,
   };
 }

@@ -3,6 +3,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
+import { TRPCError } from "@trpc/server";
 import { cancelReservation, createBlockedSlot, createFeedback, createManualReservation, createReleasedSlot, createReservation, deleteBlockedSlot, deleteFeedback, deleteReleasedSlot, deleteReservationById, findConflictingReservations, getBlockedSlotsForDate, getBlockedSlotsForRange, getFeedbacks, getReleasedSlotsForDate, getReleasedSlotsForRange, getReservationsByWhatsapp, getReservationsForDate, getReservationsForRange, savePushSubscription } from "./db";
 import { PUSH_PUBLIC_KEY, sendPushToAll } from "./push";
 
@@ -10,9 +11,17 @@ const serviceIds = ["corte", "cronograma-capilar", "hidratacao-escova", "colorac
 const serviceNames: Record<string, string> = { corte: "Corte", "cronograma-capilar": "Cronograma capilar", "hidratacao-escova": "Hidratação + escova", coloracao: "Coloração", "moreno-iluminado": "Moreno iluminado", "loiro-iluminado": "Loiro iluminado", "argiloterapia-capilar": "Argiloterapia", loiro: "Loiro", "botox-capilar": "Botox capilar", "selagem-organica": "Selagem orgânica", escova: "Escova", loiros: "Loiros", moreno: "Moreno iluminado", selagem: "Selagem", argiloterapia: "Argiloterapia", cronograma: "Cronograma capilar" };
 const amandaServices = ["corte", "cronograma-capilar", "hidratacao-escova", "coloracao", "moreno-iluminado", "loiro-iluminado", "argiloterapia-capilar", "loiro", "botox-capilar", "selagem-organica"] as const;
 const biancaServices = ["hidratacao-escova", "botox-capilar", "selagem-organica", "escova"] as const;
-const managementCodes = ["2104", "0102"] as const;
-const managementCode = z.enum(managementCodes);
-const professionalForCode = (code: (typeof managementCodes)[number]) => code === "0102" ? "bianca" : "amanda";
+const managementCode = z.string().min(1).max(256);
+const resolveManagementAccess = (ctx: { managementMasterCode?: string; managementBiancaCode?: string }, code: string): "amanda" | "bianca" | undefined => {
+  if (ctx.managementMasterCode && code === ctx.managementMasterCode) return "amanda";
+  if (ctx.managementBiancaCode && code === ctx.managementBiancaCode) return "bianca";
+  return undefined;
+};
+const requireManagementAccess = (ctx: { managementMasterCode?: string; managementBiancaCode?: string }, code: string): "amanda" | "bianca" => {
+  const professionalId = resolveManagementAccess(ctx, code);
+  if (!professionalId) throw new TRPCError({ code: "UNAUTHORIZED", message: "Código de acesso inválido ou não configurado." });
+  return professionalId;
+};
 const reservationInput = z.object({
   customerName: z.string().trim().min(2).max(120),
   whatsapp: z.string().trim().min(8).max(32),
@@ -24,7 +33,7 @@ const reservationInput = z.object({
   amountCents: z.number().int().min(0),
 });
 const managementInput = z.object({
-  accessCode: managementCode,
+  accessCode: z.string().min(1).max(256),
   customerName: z.string().trim().min(2).max(120),
   whatsapp: z.string().trim().max(32).default(""),
   reservationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -67,6 +76,8 @@ export const appRouter = router({
     mine: publicProcedure.input(z.object({ whatsapp: z.string().trim().min(8).max(32) })).query(({ input }) => getReservationsByWhatsapp(input.whatsapp)),
     create: publicProcedure.input(reservationInput).mutation(async ({ input }) => {
       if (!serviceAllowedFor(input.professionalId, input.serviceId)) throw new Error("Esse serviço não está disponível para a profissional escolhida.");
+      const minimumCents: Record<string, number> = { "moreno-iluminado": 55000, "loiro-iluminado": 58000, loiro: 62000 };
+      if (input.professionalId === "amanda" && minimumCents[input.serviceId] !== undefined && input.amountCents < minimumCents[input.serviceId]) throw new Error("O valor informado está abaixo do preço inicial vigente para este serviço.");
       const allowedHours = await allowedHoursForDate(input.reservationDate, input.professionalId);
       if (input.startTimes.some(time => !allowedHours.includes(time))) throw new Error("Esse dia não possui atendimento nesse horário.");
       const blocked = await getBlockedSlotsForDate(input.reservationDate, input.professionalId);
@@ -92,15 +103,16 @@ export const appRouter = router({
   }),
   feedbacks: router({
     create: publicProcedure.input(feedbackInput).mutation(({ input }) => createFeedback(input)),
-    list: publicProcedure.input(z.object({ accessCode: managementCode })).query(() => getFeedbacks()),
-    delete: publicProcedure.input(z.object({ accessCode: managementCode, id: z.number().int().positive() })).mutation(({ input }) => deleteFeedback(input.id)),
+    list: publicProcedure.input(z.object({ accessCode: managementCode })).query(({ input, ctx }) => { requireManagementAccess(ctx, input.accessCode); return getFeedbacks(); }),
+    delete: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), id: z.number().int().positive() })).mutation(({ input, ctx }) => { requireManagementAccess(ctx, input.accessCode); return deleteFeedback(input.id); }),
   }),
   management: router({
-    week: publicProcedure.input(z.object({ accessCode: managementCode, startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input }) => getReservationsForRange(input.startDate, input.endDate, input.accessCode === "2104" ? undefined : "bianca")),
-    blocked: publicProcedure.input(z.object({ accessCode: managementCode, startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input }) => getBlockedSlotsForRange(input.startDate, input.endDate, input.accessCode === "0102" ? "bianca" : "amanda")),
-    create: publicProcedure.input(managementInput).mutation(async ({ input }) => {
-      const professionalId = professionalForCode(input.accessCode);
-      if (input.professionalId !== professionalId && input.accessCode === "0102") throw new Error("Acesso restrito à agenda da Bianca.");
+    authenticate: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256) })).mutation(({ input, ctx }) => ({ professionalId: requireManagementAccess(ctx, input.accessCode) })),
+    week: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input, ctx }) => { const professional = requireManagementAccess(ctx, input.accessCode); return getReservationsForRange(input.startDate, input.endDate, professional === "amanda" ? undefined : "bianca"); }),
+    blocked: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input, ctx }) => { const professional = requireManagementAccess(ctx, input.accessCode); return getBlockedSlotsForRange(input.startDate, input.endDate, professional); }),
+    create: publicProcedure.input(managementInput).mutation(async ({ input, ctx }) => {
+      const professionalId = requireManagementAccess(ctx, input.accessCode);
+      if (input.professionalId !== professionalId && professionalId === "bianca") throw new Error("Acesso restrito à agenda da Bianca.");
       if (!(await allowedHoursForDate(input.reservationDate, professionalId)).includes(input.startTime)) throw new Error("Esse dia não possui atendimento nesse horário.");
       if (!serviceAllowedFor(professionalId, input.serviceId)) throw new Error("Esse serviço não está disponível para a profissional escolhida.");
       const conflicts = await findConflictingReservations(input.reservationDate, [input.startTime], input.professionalId);
@@ -110,12 +122,12 @@ export const appRouter = router({
       const bookingCode = `RN-M-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       return createManualReservation({ bookingCode, customerName: input.customerName, whatsapp: input.whatsapp, reservationDate: input.reservationDate, reservedHours: JSON.stringify([input.startTime]), startTime: input.startTime, endTime: `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`, resources: JSON.stringify([input.serviceId]), professionalId: input.professionalId, extras: "[]", amountCents: 0 });
     }),
-    delete: publicProcedure.input(z.object({ accessCode: managementCode, id: z.number().int().positive() })).mutation(({ input }) => deleteReservationById(input.id, input.accessCode === "0102" ? "bianca" : undefined)),
-    block: publicProcedure.input(z.object({ accessCode: managementCode, blockDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), startTime: z.string().regex(/^([0-1]\d|2[0-3]):(00|30)$/), reason: z.string().trim().max(160).optional() })).mutation(async ({ input }) => { if (!(await allowedHoursForDate(input.blockDate, professionalForCode(input.accessCode))).includes(input.startTime)) throw new Error("Esse horário não está dentro do funcionamento do salão."); return createBlockedSlot({ blockDate: input.blockDate, startTime: input.startTime, professionalId: professionalForCode(input.accessCode), reason: input.reason }); }),
-    unblock: publicProcedure.input(z.object({ accessCode: managementCode, id: z.number().int().positive() })).mutation(({ input }) => deleteBlockedSlot(input.id, professionalForCode(input.accessCode))),
-    released: publicProcedure.input(z.object({ accessCode: managementCode, startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input }) => getReleasedSlotsForRange(input.startDate, input.endDate, input.accessCode === "2104" ? undefined : "bianca")),
-    release: publicProcedure.input(z.object({ accessCode: managementCode, dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(93), startTimes: z.array(z.string().regex(/^([0-1]\d|2[0-3]):(00|30)$/)).min(1).max(16) })).mutation(async ({ input }) => { const professionalId = professionalForCode(input.accessCode); const results = []; for (const date of input.dates) for (const startTime of input.startTimes) { if (!allBookableHours.includes(startTime)) continue; if (baseHoursForDate(date, professionalId).includes(startTime)) continue; results.push(await createReleasedSlot({ releaseDate: date, startTime, professionalId })); } return results; }),
-    unreleased: publicProcedure.input(z.object({ accessCode: managementCode, id: z.number().int().positive() })).mutation(({ input }) => deleteReleasedSlot(input.id, professionalForCode(input.accessCode))),
+    delete: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), id: z.number().int().positive() })).mutation(({ input, ctx }) => { const professional = requireManagementAccess(ctx, input.accessCode); return deleteReservationById(input.id, professional === "bianca" ? "bianca" : undefined); }),
+    block: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), blockDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), startTime: z.string().regex(/^([0-1]\d|2[0-3]):(00|30)$/), reason: z.string().trim().max(160).optional() })).mutation(async ({ input, ctx }) => { const professionalId = requireManagementAccess(ctx, input.accessCode); if (!(await allowedHoursForDate(input.blockDate, professionalId)).includes(input.startTime)) throw new Error("Esse horário não está dentro do funcionamento do salão."); return createBlockedSlot({ blockDate: input.blockDate, startTime: input.startTime, professionalId, reason: input.reason }); }),
+    unblock: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), id: z.number().int().positive() })).mutation(({ input, ctx }) => deleteBlockedSlot(input.id, requireManagementAccess(ctx, input.accessCode))),
+    released: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(({ input, ctx }) => { const professional = requireManagementAccess(ctx, input.accessCode); return getReleasedSlotsForRange(input.startDate, input.endDate, professional === "amanda" ? undefined : "bianca"); }),
+    release: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(93), startTimes: z.array(z.string().regex(/^([0-1]\d|2[0-3]):(00|30)$/)).min(1).max(16) })).mutation(async ({ input, ctx }) => { const professionalId = requireManagementAccess(ctx, input.accessCode); const results = []; for (const date of input.dates) for (const startTime of input.startTimes) { if (!allBookableHours.includes(startTime)) continue; if (baseHoursForDate(date, professionalId).includes(startTime)) continue; results.push(await createReleasedSlot({ releaseDate: date, startTime, professionalId })); } return results; }),
+    unreleased: publicProcedure.input(z.object({ accessCode: z.string().min(1).max(256), id: z.number().int().positive() })).mutation(({ input, ctx }) => deleteReleasedSlot(input.id, requireManagementAccess(ctx, input.accessCode))),
   }),
 });
 
